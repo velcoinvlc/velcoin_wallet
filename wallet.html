@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>VelCoin Wallet</title>
+<script src="https://cdn.jsdelivr.net/npm/elliptic@6.5.4/dist/elliptic.min.js"></script>
+<style>
+body { font-family: Arial; max-width: 420px; margin: 40px auto; }
+input, button { width: 100%; padding: 8px; margin-top: 6px; }
+button { cursor: pointer; }
+</style>
+</head>
+<body>
+
+<h2>VelCoin Wallet</h2>
+
+<label>Clave privada:</label>
+<input id="privkey" placeholder="Pega tu clave privada hex">
+<button id="btnImport">Importar</button>
+
+<hr>
+
+<label>Dirección:</label>
+<input id="address" readonly>
+<p><b>Balance:</b> <span id="balance">0</span> VLC</p>
+
+<h3>Enviar VLC</h3>
+<label>Beneficiario:</label>
+<input id="to">
+<label>Cantidad:</label>
+<input id="amount" type="number">
+<button id="btnSend" disabled>Enviar</button>
+
+<p id="status"></p>
+
+<script>
+const ec = new elliptic.ec('secp256k1');
+const NODE = "https://velcoin--velcoin.replit.app";
+
+let PRIVATE_KEY = null;
+let ADDRESS = null;
+
+/* ---------- IMPORTAR WALLET ---------- */
+document.getElementById("btnImport").addEventListener("click", async () => {
+  try {
+    const priv = document.getElementById("privkey").value.trim();
+    if (!priv) return alert("Clave privada vacía");
+
+    const key = ec.keyFromPrivate(priv);
+    const pub = key.getPublic(false, 'hex').slice(2);
+
+    // derivamos la dirección igual que en el nodo
+    ADDRESS = await sha256(pub);
+    PRIVATE_KEY = priv;
+
+    document.getElementById("address").value = ADDRESS;
+
+    // consultamos el nodo para obtener el balance
+    const r = await fetch(`${NODE}/balance/${ADDRESS}`);
+    if (!r.ok) throw new Error(`Error del nodo: ${r.status}`);
+    const j = await r.json();
+    document.getElementById("balance").innerText = j.balance;
+
+    document.getElementById("status").innerText = "Wallet conectada correctamente!";
+    document.getElementById("btnSend").disabled = false;
+  } catch (e) {
+    document.getElementById("status").innerText = "Error: " + e.message;
+    document.getElementById("btnSend").disabled = true;
+    PRIVATE_KEY = null;
+    ADDRESS = null;
+  }
+});
+
+/* ---------- ENVIAR ---------- */
+document.getElementById("btnSend").addEventListener("click", async () => {
+  if (!PRIVATE_KEY || !ADDRESS) return alert("Primero importa tu wallet");
+
+  const to = document.getElementById("to").value.trim();
+  const amount = Number(document.getElementById("amount").value);
+  if (!to || !amount) return alert("Datos incompletos");
+
+  try {
+    const msg = `${ADDRESS}->${to}:${amount}`;
+    const hash = await sha256(msg);
+
+    const key = ec.keyFromPrivate(PRIVATE_KEY);
+    const sig = key.sign(hash).toDER('hex');
+    const pub = key.getPublic(false, 'hex').slice(2);
+
+    const r = await fetch(`${NODE}/transfer`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        from: ADDRESS,
+        to,
+        amount,
+        signature: sig,
+        public_key: pub
+      })
+    });
+    const j = await r.json();
+    document.getElementById("status").innerText = JSON.stringify(j);
+
+    // refrescamos el balance
+    const br = await fetch(`${NODE}/balance/${ADDRESS}`);
+    const bj = await br.json();
+    document.getElementById("balance").innerText = bj.balance;
+
+  } catch(e) {
+    document.getElementById("status").innerText = "Error envío: "+e.message;
+  }
+});
+
+/* ---------- SHA256 ---------- */
+async function sha256(msg) {
+  const buf = new TextEncoder().encode(msg);
+  const hash = await crypto.subtle.digest("SHA-256", buf);
+  return Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join("");
+}
+</script>
+
+</body>
+</html>
